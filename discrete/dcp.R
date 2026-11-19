@@ -23,11 +23,18 @@ dcp_ci = function(data0, data1, measure = c("sensitivity","specificity"),
                                 as.vector(post_out$probs_post),
                                 as.vector(post_out$a_post), as.vector(post_out$b_post))
 
-  summary = list(mean = mean(samples), median = median(samples), stdev = sd(samples))
+  summary = list(mean = mean(samples), median = stats::median(samples), stdev = stats::sd(samples))
   credible_interval = credible_interval_samples(samples, ci_level, ci_type)
   # return(credible_interval)
 
-  new_discrete_ci(credible_interval, ci_level, ci_type, summary, measure, "dcp", d, post_out,
+  prior_out = list(tau = tau_grid, p_tau = p_tau)
+  if (measure=="sensitivity") {
+    prior_out$lambda_params = param_prior
+  } else {
+    prior_out$theta_params = param_prior
+  }
+
+  new_discrete_ci(credible_interval, ci_level, ci_type, summary, measure, "dcp", d, prior_out, post_out,
                   match.call(), if (keep_samples) samples)
 
 
@@ -52,8 +59,8 @@ dcp_posterior = function(n0, N0, n1, N1,
 
   #BetaBinomial
   #w*_{lambda0,g | tau_i}
-  log_w_lambda0 <- dbbinom(g_vec, size = grid_size, alpha = a + n0, beta = b + N0 - n0, log=TRUE)
-  log_bb_lik_grid = matrix(dbbinom(n1, size = N1, alpha = a_prior_dcp, beta = b_prior_dcp, log=TRUE),
+  log_w_lambda0 <- extraDistr::dbbinom(g_vec, size = grid_size, alpha = a + n0, beta = b + N0 - n0, log=TRUE)
+  log_bb_lik_grid = matrix(extraDistr::dbbinom(n1, size = N1, alpha = a_prior_dcp, beta = b_prior_dcp, log=TRUE),
                           ncol = K)
 
   # Joint probability = p*(tau_i) * w*(lambda0_g | tau_i), normalised over the whole grid

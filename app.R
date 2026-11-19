@@ -1,5 +1,6 @@
 library(shiny)
 library(bslib)
+library(ggplot2)
 library(shinyMatrix)
 
 # library(safegen)
@@ -18,7 +19,6 @@ sapply(list.files("./discrete", full.names=TRUE), source)
 ##
 ## -
 ## - include instructions
-## - put on github
 ##
 ## Necessary changes
 ## - enable addition of component parameters using scientific notation
@@ -199,12 +199,16 @@ ui <- page_fluid(
   ## outputs -----
   card(
     card_header("Results"),
-    verbatimTextOutput("results")
+    verbatimTextOutput("results"),
+
+    plotOutput("ci_plot"),
+
+    submitButton("save_model")
   ),
 
   card(
     card_header("Compare Models"),
-    verbatimTextOutput("summary")
+    tableOutput("all_models_table")
   )
 )
 
@@ -253,7 +257,7 @@ server <- function(input, output, session) {
       if (input$method == "dpp") {
         dpp_ci(d0, d1,
                measure = input$measure,
-               alpha_grid = comps_grid, p_alpha = p_grid,
+               alpha0_grid = comps_grid, p_alpha0 = p_grid,
                param_prior = prior,
                sample_size = input$sample_size,
                ci_level = input$ci_level, ci_type = input$ci_type)
@@ -268,14 +272,13 @@ server <- function(input, output, session) {
                ci_level = input$ci_level, ci_type = input$ci_type)
 
       } else if (input$method == "dhm") {
-        # arg names are guesses
         dhm_ci(d0, d1,
                measure = input$measure,
                gamma_grid = comps_grid, p_gamma =  p_grid,
-               grid_size = input$grid_size_dhm,
                param_prior = prior,
                mu_prior = create_beta_prior(input$mu_a_dhm, input$mu_b_dhm),
                sample_size = input$sample_size,
+               grid_size = input$grid_size_dhm,
                ci_level = input$ci_level, ci_type = input$ci_type)
       }
     }, error = function(e) {
@@ -288,14 +291,9 @@ server <- function(input, output, session) {
     print(ci_result())
   })
 
-  # output$summary <- renderPrint({
-  #   req(ci_result())
-  #   cat("Input Parameters:\n")
-  #   cat("d0: n11 =", input$n11_d0, ", nT1 =", input$d0_nT1, "\n")
-  #   cat("d1: n11 =", input$d1_n11, ", nT1 =", input$d1_nT1, "\n")
-  #   cat("Measure:", input$measure, "\n")
-  #   cat("Sample Size:", input$sample_size, "\n")
-  # })
+  output$ci_plot <- renderPlot(plot(ci_result()))
+
+
 }
 
 

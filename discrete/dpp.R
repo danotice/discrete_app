@@ -1,5 +1,5 @@
 dpp_ci = function(data0, data1, measure = c("sensitivity","specificity"),
-                  alpha_grid, p_alpha,
+                  alpha0_grid, p_alpha0,
                   param_prior = beta_hyparam(1,1),
                   sample_size, ci_level = 0.95, ci_type = c("hpd","central"), keep_samples = FALSE){
 
@@ -10,19 +10,26 @@ dpp_ci = function(data0, data1, measure = c("sensitivity","specificity"),
   d = get_measure_data(data0, data1, measure)
   #n0 = data_$n0; N0 = data_$N0; n1 = data_$n1; N1 = data_$N1
 
-  valid_mixtures(alpha_grid, p_alpha, bounds=TRUE)
+  valid_mixtures(alpha0_grid, p_alpha0, bounds=TRUE)
 
-  post_out = dpp_posterior(d$n0, d$N0, d$n1, d$N1, alpha_grid, p_alpha, param_prior$a, param_prior$b)
+  post_out = dpp_posterior(d$n0, d$N0, d$n1, d$N1, alpha0_grid, p_alpha0, param_prior$a, param_prior$b)
 
-  K = length(alpha_grid)
+  K = length(alpha0_grid)
   #Draw from the corresponding beta distribution
   samples = mixed_beta_samples(K, sample_size, post_out$probs_post, post_out$a_post, post_out$b_post)
 
-  summary = list(mean = mean(samples), median = median(samples), stdev = sd(samples))
+  summary = list(mean = mean(samples), median = stats::median(samples), stdev = stats::sd(samples))
   credible_interval = credible_interval_samples(samples, ci_level, ci_type)
   # return(credible_interval)
 
-  new_discrete_ci(credible_interval, ci_level, ci_type, summary, measure, "dpp", d, post_out,
+  prior_out = list(alpha0 = alpha0_grid, p_alpha0 = p_alpha0)
+  if (measure=="sensitivity") {
+    prior_out$lambda_params = param_prior
+  } else {
+    prior_out$theta_params = param_prior
+  }
+
+  new_discrete_ci(credible_interval, ci_level, ci_type, summary, measure, "dpp", d, prior_out, post_out,
                  match.call(), if (keep_samples) samples)
 
 }
@@ -37,7 +44,7 @@ dpp_posterior = function(n0, N0, n1, N1,
   b_prior_dpp <- alpha0 *(N0 - n0) + b
 
   #BetaBinomial(n | N, alpha = a_lambda + alpha0_grid * n0, beta = b_lambda + alpha0_grid * (N0 - n0))
-  log_marginal_likelihood <- dbbinom(n1, size = N1, alpha = a_prior_dpp, beta = b_prior_dpp, log = TRUE)
+  log_marginal_likelihood <- extraDistr::dbbinom(n1, size = N1, alpha = a_prior_dpp, beta = b_prior_dpp, log = TRUE)
 
   #posterior update
   a_post_dpp <- a_prior_dpp + n1

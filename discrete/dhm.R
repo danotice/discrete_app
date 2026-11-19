@@ -24,11 +24,19 @@ dhm_ci = function(data0, data1, measure = c("sensitivity","specificity"),
                                 as.vector(post_out$probs_post),
                                 as.vector(post_out$a_post), as.vector(post_out$b_post))
 
-  summary = list(mean = mean(samples), median = median(samples), stdev = sd(samples))
+  summary = list(mean = mean(samples), median = stats::median(samples), stdev = stats::sd(samples))
   credible_interval = credible_interval_samples(samples, ci_level, ci_type)
   # return(credible_interval)
 
-  new_discrete_ci(credible_interval, ci_level, ci_type, summary, measure, "dhm", d, post_out,
+  prior_out = list(gamma = gamma_grid, p_gamma = p_gamma)
+  if (measure=="sensitivity") {
+    prior_out$lambda_params = param_prior
+  } else {
+    prior_out$theta_params = param_prior
+  }
+  prior_out$mu_params = mu_prior
+
+  new_discrete_ci(credible_interval, ci_level, ci_type, summary, measure, "dhm", d, prior_out, post_out,
                   match.call(), if (keep_samples) samples)
 
 }
@@ -56,9 +64,9 @@ dhm_posterior = function(n0, N0, n1, N1,
   # w_{\mu_{g}}
   log_w_mu <- dbbinom(g_vec, size = grid_size, alpha = a_mu, beta = b_mu, log=TRUE)
 
-  log_bb_lik_historical <- matrix(dbbinom(n0, size = N0, alpha = a_prior_dhm, beta = b_prior_dhm, log=TRUE),
+  log_bb_lik_historical <- matrix(extraDistr::dbbinom(n0, size = N0, alpha = a_prior_dhm, beta = b_prior_dhm, log=TRUE),
                               ncol = K)
-  log_bb_lik_current <- matrix(dbbinom(n1, size = N1, alpha = a_prior_dhm, beta = b_prior_dhm, log=TRUE),
+  log_bb_lik_current <- matrix(extraDistr::dbbinom(n1, size = N1, alpha = a_prior_dhm, beta = b_prior_dhm, log=TRUE),
                            ncol = K)
 
   # log w*_{mu_g | gamma_i; n^0_D}: normalise within each column (log-sum-exp)
