@@ -1,0 +1,302 @@
+library(shiny)
+library(bslib)
+library(shinyMatrix)
+
+# library(safegen)
+# to load functions locally instead of from package
+library(extraDistr)
+library(HDInterval)
+sapply(list.files("./discrete", full.names=TRUE), source)
+
+## TODO:
+## Extra features:
+## - add "Save Result" button to store results and parameters
+## - plot credible interval
+## - able to change method and parameters
+## - if the data is changed give warning (grey out data input boxes after saving results)
+##   and add a reset button
+##
+## -
+## - include instructions
+## - put on github
+##
+## Necessary changes
+## - enable addition of component parameters using scientific notation
+
+
+# Helper functions -------
+
+param_info <- function(label, tooltip_text) {
+  tagList(
+    label,
+    tooltip(
+      bsicons::bs_icon("info-circle", size = "0.6em"),
+      tooltip_text,
+      placement = "right"
+    )
+  )
+}
+
+create_beta_prior <- function(a, b) {
+  if (is.na(a) || is.na(b)) {
+    return(c())
+  } else {
+    return(beta_hyparam(a, b))
+  }
+}
+
+data_input_card = function(tab, header="Input Data", details=NA){
+
+  details =  if (is.na(details)) "Observed count data from contingency table" else details
+  card(
+    card_header(param_info(header, details)),
+    # p("Enter observed counts from the 2x2 table.", class = "text-muted small"),
+    layout_columns(
+      col_widths = c(6, 6),
+      numericInput(paste0("n11",tab),
+                   param_info(withMathJax("True positives (\\(n_{11}\\))"),"Test positive, with disease "),
+                   value = NA_integer_,
+                   min = 0, step = 1),
+      numericInput(paste0("nT1",tab), "Total with disease (\\(n_{T1}\\))",
+                   value = NA_integer_,
+                   min = 0, step = 1)
+    ),
+    layout_columns(
+      col_widths = c(6, 6),
+      numericInput(paste0("n22",tab),
+                   param_info(withMathJax("True negatives (\\(n_{22}\\))"),"Test negative, without disease "),
+                   value = NA_integer_,
+                   min = 0, step = 1),
+      numericInput(paste0("nT2",tab), "Total without disease (\\(n_{T2}\\))",
+                   value = NA_integer_,
+                   min = 0, step = 1)
+    ),
+
+    fill = FALSE
+  )
+
+}
+
+validate_data <- function(d, measure, label) {
+  keys <- if (measure == "sensitivity") c("n11", "nT1") else c("n22", "nT2")
+  x <- unlist(d[keys])
+
+  if (anyNA(x))
+    stop(label, ": ", paste(keys, collapse = " and "), " required for ", measure, call. = FALSE)
+  if (any(x < 0))
+    stop(label, ": counts must be non-negative", call. = FALSE)
+  if (x[[1]] > x[[2]])
+    stop(label, ": ", keys[1], " (", x[[1]], ") cannot exceed ", keys[2], " (", x[[2]], ")", call. = FALSE)
+
+  invisible(d)
+}
+
+comps_inputs <- function(id, param) {
+  tagList(
+    numericInput(paste0("K_", id), "Number of Components (K):", value = 2, min = 1, max = 10),
+    matrixInput(paste0(id, "_comps"),
+                label = "Borrowing Components",
+                value = matrix(c(0, 1, 0.5, 0.5), nrow = 2, ncol = 2,
+                               dimnames = list(NULL, c(param, "p"))),
+                rows = list(names = FALSE),
+                cols = list(names = TRUE),
+                class = "numeric")
+  )
+}
+
+update_matrix_dimensions = function(session, input_id, k_val, current_matrix) {
+  # Helper function to update matrix dimensions
+
+  if (nrow(current_matrix) < k_val) {
+    # Add empty rows
+    new_rows <- matrix(rep(NA, 2*(k_val - nrow(current_matrix))),
+                       ncol = 2)
+    new_matrix <- rbind(current_matrix, new_rows)
+  } else if (nrow(current_matrix) > k_val) {
+    # Remove rows
+    new_matrix <- current_matrix[1:k_val, , drop = FALSE]
+  } else {
+    new_matrix <- current_matrix
+  }
+
+  # reset p column
+  new_matrix[, 2] <- rep(NA, k_val)
+
+  colnames(new_matrix) <- colnames(current_matrix)
+  updateMatrixInput(session, input_id, new_matrix)
+}
+
+# UI ---------------
+ui <- page_fluid(
+  title = "Credible Interval Calculator",
+
+  accordion(
+    accordion_panel("Instructions", open = FALSE)
+  ),
+
+  data_input_card("_d0", "Historic Data"),
+  data_input_card("_d1", "Current Data"),
+
+  card(
+    #card_header("Accuracy Measure"),
+    radioButtons("measure", "Accuracy Measure", choices = c("sensitivity", "specificity"), selected = character(),
+                 inline = TRUE),
+    numericInput("seed", "Random Seed:", value = NA),
+
+
+    radioButtons("method", "Method",
+                 choices = c("DPP" = "dpp", "DCP" = "dcp", "DHM" = "dhm"),
+                 selected = NULL, inline = TRUE),
+
+    conditionalPanel(
+      "input.method == 'dpp'",
+      comps_inputs("dpp", "alpha"),
+      # numericInput("param_a_dpp", "a:", value = 1, min = 1),
+      # numericInput("param_b_dpp", "b:", value = 1, min = 1)
+    ),
+
+    conditionalPanel(
+      "input.method == 'dcp'",
+      comps_inputs("dcp", "tau"),
+      numericInput("grid_size_dcp", "Grid Size:", value = 5000, min = 100),
+      # numericInput("param_a_dcp", "a:", value = 1, min = 1),
+      # numericInput("param_b_dcp", "b:", value = 1, min = 1)
+    ),
+
+    conditionalPanel(
+      "input.method == 'dhm'",
+      comps_inputs("dhm", "gamma"),
+      numericInput("grid_size_dhm", "Grid Size:", value = 5000, min = 100),
+      # numericInput("lambda_a_dhm", "lambda a:", value = 1, min = 1),
+      # numericInput("lambda_b_dhm", "lambda b:", value = 1, min = 1),
+      # numericInput("mu_a_dhm", "mu a:", value = 1, min = 1),
+      # numericInput("mu_b_dhm", "mu b:", value = 1, min = 1)
+    ),
+
+
+
+    numericInput("param_a", "a:", value = 1, min = 1),
+    numericInput("param_b", "b:", value = 1, min = 1),
+
+    conditionalPanel(
+      "input.method == 'dhm'",
+      numericInput("mu_a_dhm", "mu a:", value = 1, min = 1),
+      numericInput("mu_b_dhm", "mu b:", value = 1, min = 1)
+    ),
+
+
+    numericInput("sample_size", "Sample Size:", value = 4e6, min = 100),
+    numericInput("ci_level", "CI Level:", value = 0.95, min = 0, max=1),
+    selectInput("ci_type", "CI Type:",
+                list("HPD"="hpd","Central"="central"),selected = "hpd"),
+
+
+
+  input_task_button("calculate_ci", "Calculate CI", class = "btn-primary")
+
+  ),
+
+  ## outputs -----
+  card(
+    card_header("Results"),
+    verbatimTextOutput("results")
+  ),
+
+  card(
+    card_header("Compare Models"),
+    verbatimTextOutput("summary")
+  )
+)
+
+## server -------
+server <- function(input, output, session) {
+
+  # Update matrix dimensions when K changes
+  observeEvent(input$K_dpp, {
+    update_matrix_dimensions(session, "dpp_comps", input$K_dpp, input$dpp_comps)
+  })
+  observeEvent(input$K_dcp, {
+    update_matrix_dimensions(session, "dcp_comps", input$K_dcp, input$dcp_comps)
+  })
+  observeEvent(input$K_dhm, {
+    update_matrix_dimensions(session, "dhm_comps", input$K_dhm, input$dhm_comps)
+  })
+
+
+  ci_result <- eventReactive(input$calculate_ci, {
+
+    req(input$measure, input$method)
+
+    # Parse inputs
+    d0 <- list(
+      n11 = as.integer(input$n11_d0),nT1 = as.integer(input$nT1_d0),
+      n22 = as.integer(input$n22_d0),nT2 = as.integer(input$nT2_d0)
+    )
+    validate_data(d0, input$measure, "Historic data")
+
+    d1 <- list(
+      n11 = as.integer(input$n11_d1),nT1 = as.integer(input$nT1_d1),
+      n22 = as.integer(input$n22_d1),nT2 = as.integer(input$nT2_d1)
+    )
+    validate_data(d1, input$measure, "Current data")
+
+    # TODO: validate components and p
+    comps_grid <- input[[paste0(input$method, "_comps")]][,1]
+    p_grid = input[[paste0(input$method, "_comps")]][,2]
+    prior <- create_beta_prior(input$param_a, input$param_b)
+
+
+    # Set seed
+    if (!is.na(input$seed)) set.seed(input$seed)
+
+    tryCatch({
+      if (input$method == "dpp") {
+        dpp_ci(d0, d1,
+               measure = input$measure,
+               alpha_grid = comps_grid, p_alpha = p_grid,
+               param_prior = prior,
+               sample_size = input$sample_size,
+               ci_level = input$ci_level, ci_type = input$ci_type)
+
+      } else if (input$method == "dcp") {
+        dcp_ci(d0, d1,
+               measure = input$measure,
+               tau_grid = comps_grid, p_tau = p_grid,
+               grid_size = input$grid_size_dcp,
+               param_prior = prior,
+               sample_size = input$sample_size,
+               ci_level = input$ci_level, ci_type = input$ci_type)
+
+      } else if (input$method == "dhm") {
+        # arg names are guesses
+        dhm_ci(d0, d1,
+               measure = input$measure,
+               gamma_grid = comps_grid, p_gamma =  p_grid,
+               grid_size = input$grid_size_dhm,
+               param_prior = prior,
+               mu_prior = create_beta_prior(input$mu_a_dhm, input$mu_b_dhm),
+               sample_size = input$sample_size,
+               ci_level = input$ci_level, ci_type = input$ci_type)
+      }
+    }, error = function(e) {
+      list(error = e$message)
+    })
+  })
+
+  output$results <- renderPrint({
+    req(ci_result())
+    print(ci_result())
+  })
+
+  # output$summary <- renderPrint({
+  #   req(ci_result())
+  #   cat("Input Parameters:\n")
+  #   cat("d0: n11 =", input$n11_d0, ", nT1 =", input$d0_nT1, "\n")
+  #   cat("d1: n11 =", input$d1_n11, ", nT1 =", input$d1_nT1, "\n")
+  #   cat("Measure:", input$measure, "\n")
+  #   cat("Sample Size:", input$sample_size, "\n")
+  # })
+}
+
+
+shinyApp(ui, server)
