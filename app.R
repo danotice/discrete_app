@@ -126,17 +126,63 @@ update_matrix_dimensions = function(session, input_id, k_val, current_matrix) {
   updateMatrixInput(session, input_id, new_matrix)
 }
 
+model_comps_probs = function(res) {
+  if (res$model == "dpp"){
+    tab_out = data.frame(res$prior[c("alpha0","p_alpha0")],
+                         res$posterior$probs_post)
+    colnames(tab_out)<- c("\\(\\alpha_0\\)", "Prior", "Posterior")
+
+  } else if (res$model == "dcp"){
+    tab_out = data.frame(res$prior[c("tau","p_tau")],
+                         res$posterior$p_tau_post)
+    colnames(tab_out)<- c("\\(\\tau\\)", "Prior", "Posterior")
+  } else if (res$model == "dhm"){
+    tab_out = data.frame(res$prior[c("gamma","p_gamma")],
+                         res$posterior$p_gamma_post)
+    colnames(tab_out)<- c("\\(\\gamma\\)", "Prior", "Posterior")
+  }
+
+  tab_out
+}
+
+output_tab <- function(df, class="") {
+  HTML(
+    knitr::kable(df, "html", digits = 3, row.names = FALSE, escape = FALSE,
+                 table.attr = sprintf('class="table table-sm w-auto %s"', class)))
+}
+
+
 # UI ---------------
 ui <- page_fluid(
+
+  tags$head(
+    tags$style(HTML("
+    .MathJax {
+      font-size: 0.9em !important;
+    }
+  "))
+  ),
+
+  tags$head(
+    tags$style(HTML("
+    .first-col-highlight td:first-child {
+      font-weight: bold;
+      background-color: var(--bs-tertiary-bg);
+    }
+    "))
+  ),
+
   title = "Credible Interval Calculator",
 
   accordion(
     accordion_panel("Instructions", open = FALSE)
   ),
 
+  # data ------
   data_input_card("_d0", "Historic Data"),
   data_input_card("_d1", "Current Data"),
 
+  # param inputs -------
   card(
     #card_header("Accuracy Measure"),
     radioButtons("measure", "Accuracy Measure", choices = c("sensitivity", "specificity"), selected = character(),
@@ -150,27 +196,19 @@ ui <- page_fluid(
 
     conditionalPanel(
       "input.method == 'dpp'",
-      comps_inputs("dpp", "alpha"),
-      # numericInput("param_a_dpp", "a:", value = 1, min = 1),
-      # numericInput("param_b_dpp", "b:", value = 1, min = 1)
+      comps_inputs("dpp", "alpha")
     ),
 
     conditionalPanel(
       "input.method == 'dcp'",
       comps_inputs("dcp", "tau"),
-      numericInput("grid_size_dcp", "Grid Size:", value = 5000, min = 100),
-      # numericInput("param_a_dcp", "a:", value = 1, min = 1),
-      # numericInput("param_b_dcp", "b:", value = 1, min = 1)
+      numericInput("grid_size_dcp", "Grid Size:", value = 5000, min = 100)
     ),
 
     conditionalPanel(
       "input.method == 'dhm'",
       comps_inputs("dhm", "gamma"),
-      numericInput("grid_size_dhm", "Grid Size:", value = 5000, min = 100),
-      # numericInput("lambda_a_dhm", "lambda a:", value = 1, min = 1),
-      # numericInput("lambda_b_dhm", "lambda b:", value = 1, min = 1),
-      # numericInput("mu_a_dhm", "mu a:", value = 1, min = 1),
-      # numericInput("mu_b_dhm", "mu b:", value = 1, min = 1)
+      numericInput("grid_size_dhm", "Grid Size:", value = 5000, min = 100)
     ),
 
 
@@ -192,18 +230,32 @@ ui <- page_fluid(
 
 
 
-  input_task_button("calculate_ci", "Calculate CI", class = "btn-primary")
+    input_task_button("calculate_ci", "Estimate Parameters", class = "btn-primary"),
+    uiOutput("ci_error")
 
   ),
 
   ## outputs -----
   card(
     card_header("Results"),
-    verbatimTextOutput("results"),
 
-    plotOutput("ci_plot"),
+    # layout_columns(
+    #   col_widths = c(6,6),
+    #   div(
+    #     uiOutput("table_head"),
+    #     tableOutput("model_summary"),
+    #     uiOutput("model_ci")
+    #   ),
+    #   div(
+    #     textOutput("comps_header"),
+    #     tableOutput("model_comps"),
+    #     plotOutput("ci_plot")
+    #   )
+    # ),
 
-    submitButton("save_model")
+    uiOutput("results"),
+
+    actionButton("save_model", "Save model")
   ),
 
   card(
@@ -282,16 +334,49 @@ server <- function(input, output, session) {
                ci_level = input$ci_level, ci_type = input$ci_type)
       }
     }, error = function(e) {
-      list(error = e$message)
+      return(paste("Unable to estimate parameters:", e$message))
     })
   })
 
-  output$results <- renderPrint({
-    req(ci_result())
-    print(ci_result())
+  output$ci_error <- renderUI({
+    req(is.character(ci_result()))
+    div(class = "text-danger mt-2", ci_result())
   })
 
-  output$ci_plot <- renderPlot(plot(ci_result()))
+  output$results <- renderUI({
+
+    req(!is.character(ci_result()))
+    res <- ci_result()
+
+    measure_label <- switch(res$measure,
+                            sensitivity = "Sensitivity \\(\\lambda\\)",
+                            specificity = "Specificity \\(\\theta\\)")
+
+    withMathJax(
+      layout_column_wrap(
+        width = 1/2,
+        div(
+          h5("Model - ", toupper(res$model)),
+          h6(measure_label, " - posterior summary"),
+          output_tab(setNames(data.frame(res$summary), c("Mean", "Median", "Std Dev"))),
+          h6(sprintf("%g%% %s credible interval [%.3f, %.3f]",
+                     100 * res$ci_level, ifelse(res$ci_type == "hpd", "HPD", "central"),
+                     res$interval[["lower"]], res$interval[["upper"]]))
+        ),
+        div(
+          h6("Posterior component probabilities"),
+          output_tab(model_comps_probs(res), "first-col-highlight"),
+          # plotOutput("ci_plot")
+        )
+      )
+    )
+  })
+
+  # output$ci_plot <- renderPlot({
+  #   req(!is.character(ci_result()))
+  #   plot(ci_result())
+  #   })
+
 
 
 }
