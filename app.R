@@ -2,6 +2,7 @@ library(shiny)
 library(bslib)
 library(ggplot2)
 library(shinyMatrix)
+library(shinyjs)
 
 # library(safegen)
 # to load functions locally instead of from package
@@ -11,20 +12,17 @@ sapply(list.files("./discrete", full.names=TRUE), source)
 
 ## TODO:
 ## Extra features:
-## - add "Save Result" button to store results and parameters
-## - plot credible interval
-## - able to change method and parameters
 ## - if the data is changed give warning (grey out data input boxes after saving results)
 ##   and add a reset button
 ##
-## -
-## - include instructions
-##
 ## Necessary changes
-## - enable addition of component parameters using scientific notation
+## - validate components and p
+## - include instructions
 
 
 # Helper functions -------
+
+param_sym <- c(dpp = "\\alpha_0", dcp = "\\tau", dhm = "\\gamma")
 
 param_info <- function(label, tooltip_text) {
   tagList(
@@ -45,36 +43,29 @@ create_beta_prior <- function(a, b) {
   }
 }
 
-data_input_card = function(tab, header="Input Data", details=NA){
+data_input_card <- function(tab, header = "Input Data", details = NA) {
+  details <- if (is.na(details)) "Observed count data from contingency table" else details
 
-  details =  if (is.na(details)) "Observed count data from contingency table" else details
+  pair <- function(measure, k1, k2, lab1, lab2, tip1) {
+    conditionalPanel(
+      sprintf("input.measure == '%s'", measure),
+      numericInput(paste0(k1, tab), param_info(withMathJax(lab1), tip1),
+                     value = NA_integer_, min = 0, step = 1),
+      numericInput(paste0(k2, tab), withMathJax(lab2),
+                     value = NA_integer_, min = 0, step = 1)
+    )
+  }
+
   card(
     card_header(param_info(header, details)),
-    # p("Enter observed counts from the 2x2 table.", class = "text-muted small"),
-    layout_columns(
-      col_widths = c(6, 6),
-      numericInput(paste0("n11",tab),
-                   param_info(withMathJax("True positives (\\(n_{11}\\))"),"Test positive, with disease "),
-                   value = NA_integer_,
-                   min = 0, step = 1),
-      numericInput(paste0("nT1",tab), "Total with disease (\\(n_{T1}\\))",
-                   value = NA_integer_,
-                   min = 0, step = 1)
-    ),
-    layout_columns(
-      col_widths = c(6, 6),
-      numericInput(paste0("n22",tab),
-                   param_info(withMathJax("True negatives (\\(n_{22}\\))"),"Test negative, without disease "),
-                   value = NA_integer_,
-                   min = 0, step = 1),
-      numericInput(paste0("nT2",tab), "Total without disease (\\(n_{T2}\\))",
-                   value = NA_integer_,
-                   min = 0, step = 1)
-    ),
-
+    pair("sensitivity", "n11", "nT1",
+         "True positives (\\(n_{11}\\))", "Total with disease (\\(n_{T1}\\))",
+         "Test positive, with disease"),
+    pair("specificity", "n22", "nT2",
+         "True negatives (\\(n_{22}\\))", "Total without disease (\\(n_{T2}\\))",
+         "Test negative, without disease"),
     fill = FALSE
   )
-
 }
 
 validate_data <- function(d, measure, label) {
@@ -92,20 +83,26 @@ validate_data <- function(d, measure, label) {
 }
 
 comps_inputs <- function(id, param) {
+  col_names = c(sprintf("\\(%s\\)", param),
+                sprintf("\\(p_{%s}\\)", param))
   tagList(
     numericInput(paste0("K_", id), "Number of Components (K):", value = 2, min = 1, max = 10),
     matrixInput(paste0(id, "_comps"),
                 label = "Borrowing Components",
                 value = matrix(c(0, 1, 0.5, 0.5), nrow = 2, ncol = 2,
-                               dimnames = list(NULL, c(param, "p"))),
+                               dimnames = list(NULL, col_names)),
                 rows = list(names = FALSE),
-                cols = list(names = TRUE),
-                class = "numeric")
+                cols = list(names = TRUE))
   )
 }
 
 update_matrix_dimensions = function(session, input_id, k_val, current_matrix) {
   # Helper function to update matrix dimensions
+
+  # ignore empty, out-of-range or non-integer K until submit
+  if (is.na(k_val) || k_val < 1 || k_val > 10 || k_val %% 1 != 0) {
+    return(invisible(NULL))
+  }
 
   if (nrow(current_matrix) < k_val) {
     # Add empty rows
@@ -151,6 +148,19 @@ output_tab <- function(df, class="") {
                  table.attr = sprintf('class="table table-sm w-auto %s"', class)))
 }
 
+convert_scientific_input = function(input) {
+  input_num = numeric(length(input))
+  for (i in 1:length(input)) {
+    t = stringr::str_remove_all(input[i]," ")
+    if (startsWith(t, "1-")) {
+      t = 1 - as.numeric(stringr::str_remove(t,"1-"))
+    } else {
+      t = as.numeric(t)
+    }
+    input_num[i] = t
+  }
+  input_num
+}
 
 # UI ---------------
 ui <- page_fluid(
@@ -172,6 +182,8 @@ ui <- page_fluid(
     "))
   ),
 
+  useShinyjs(),
+
   title = "Credible Interval Calculator",
 
   accordion(
@@ -179,93 +191,102 @@ ui <- page_fluid(
   ),
 
   # data ------
-  data_input_card("_d0", "Historic Data"),
-  data_input_card("_d1", "Current Data"),
-
-  # param inputs -------
   card(
     #card_header("Accuracy Measure"),
     radioButtons("measure", "Accuracy Measure", choices = c("sensitivity", "specificity"), selected = character(),
-                 inline = TRUE),
-    numericInput("seed", "Random Seed:", value = NA),
+                 inline = TRUE)
+  ),
 
+  layout_columns(
+    col_widths = c(6,6),
+    data_input_card("_d0", "Historic Data"),
+    data_input_card("_d1", "Current Data")
+  ),
 
+  # param inputs -------
+  card(
+    card_header("Model Parameters"),
     radioButtons("method", "Method",
                  choices = c("DPP" = "dpp", "DCP" = "dcp", "DHM" = "dhm"),
                  selected = NULL, inline = TRUE),
 
     conditionalPanel(
       "input.method == 'dpp'",
-      comps_inputs("dpp", "alpha")
+      comps_inputs("dpp", param_sym["dpp"])
     ),
 
     conditionalPanel(
       "input.method == 'dcp'",
-      comps_inputs("dcp", "tau"),
+      comps_inputs("dcp", param_sym["dcp"]),
       numericInput("grid_size_dcp", "Grid Size:", value = 5000, min = 100)
     ),
 
     conditionalPanel(
       "input.method == 'dhm'",
-      comps_inputs("dhm", "gamma"),
+      comps_inputs("dhm", param_sym["dhm"]),
       numericInput("grid_size_dhm", "Grid Size:", value = 5000, min = 100)
     ),
 
 
 
-    numericInput("param_a", "a:", value = 1, min = 1),
-    numericInput("param_b", "b:", value = 1, min = 1),
+    layout_columns(
+      col_widths = c(6,6),
+      numericInput("param_a", "a:", value = 1, min = 1),
+      numericInput("param_b", "b:", value = 1, min = 1)
+    ),
 
     conditionalPanel(
       "input.method == 'dhm'",
-      numericInput("mu_a_dhm", "mu a:", value = 1, min = 1),
-      numericInput("mu_b_dhm", "mu b:", value = 1, min = 1)
+      layout_columns(
+        col_widths = c(6,6),
+        numericInput("mu_a_dhm", "mu a:", value = 1, min = 1),
+        numericInput("mu_b_dhm", "mu b:", value = 1, min = 1)
+      )
+    ),
+  ),
+
+  card(
+    card_header("Computational Parameters"),
+    layout_columns(
+      col_widths = c(6,6),
+      numericInput("sample_size", "Sample Size:", value = 4e6, min = 100),
+      numericInput("seed", "Random Seed:", value = NA)
     ),
 
+    layout_columns(
+      col_widths = c(6,6),
+      numericInput("ci_level", "CI Level:", value = 0.95, min = 0, max=1),
+      selectInput("ci_type", "CI Type:",
+                list("HPD"="hpd","Central"="central"),selected = "hpd")
+    ),
 
-    numericInput("sample_size", "Sample Size:", value = 4e6, min = 100),
-    numericInput("ci_level", "CI Level:", value = 0.95, min = 0, max=1),
-    selectInput("ci_type", "CI Type:",
-                list("HPD"="hpd","Central"="central"),selected = "hpd"),
-
-
-
-    input_task_button("calculate_ci", "Estimate Parameters", class = "btn-primary"),
+    input_task_button("calculate_ci", "Estimate Model",
+                      class = "btn-primary"),
     uiOutput("ci_error")
-
   ),
+
+
 
   ## outputs -----
   card(
     card_header("Results"),
-
-    # layout_columns(
-    #   col_widths = c(6,6),
-    #   div(
-    #     uiOutput("table_head"),
-    #     tableOutput("model_summary"),
-    #     uiOutput("model_ci")
-    #   ),
-    #   div(
-    #     textOutput("comps_header"),
-    #     tableOutput("model_comps"),
-    #     plotOutput("ci_plot")
-    #   )
-    # ),
-
     uiOutput("results"),
-
-    actionButton("save_model", "Save model")
+    actionButton("save_model", "Save model", disabled = TRUE)
   ),
 
   card(
     card_header("Compare Models"),
-    tableOutput("all_models_table")
+    uiOutput("all_models_table"),
+    plotOutput("compare_plot")
+
+
   )
 )
 
 ## server -------
 server <- function(input, output, session) {
+
+  saved_models <- reactiveVal(NULL)
 
   # Update matrix dimensions when K changes
   observeEvent(input$K_dpp, {
@@ -297,8 +318,8 @@ server <- function(input, output, session) {
     validate_data(d1, input$measure, "Current data")
 
     # TODO: validate components and p
-    comps_grid <- input[[paste0(input$method, "_comps")]][,1]
-    p_grid = input[[paste0(input$method, "_comps")]][,2]
+    comps_grid <- convert_scientific_input(input[[paste0(input$method, "_comps")]][,1])
+    p_grid = convert_scientific_input(input[[paste0(input$method, "_comps")]][,2])
     prior <- create_beta_prior(input$param_a, input$param_b)
 
 
@@ -365,8 +386,7 @@ server <- function(input, output, session) {
         ),
         div(
           h6("Posterior component probabilities"),
-          output_tab(model_comps_probs(res), "first-col-highlight"),
-          # plotOutput("ci_plot")
+          output_tab(model_comps_probs(res), "first-col-highlight")
         )
       )
     )
@@ -377,6 +397,62 @@ server <- function(input, output, session) {
   #   plot(ci_result())
   #   })
 
+  ## save models
+
+  # button enabled only while ci_result() is a valid model
+  observe(updateActionButton(session, "save_model", disabled = !is.list(ci_result())))
+
+  # saving model
+  observeEvent(input$save_model, {
+
+    prev_save <- saved_models()
+    x <- ci_result()
+
+    # model type counted eg DPP (1)
+    label <- sprintf(
+      "%s (%d)",
+      toupper(x$model),
+      1 + sum(startsWith(as.character(prev_save$Model), toupper(x$model)))
+      )
+
+    saved_models(rbind(prev_save, data.frame(
+      Model      = label,
+      Mean       = x$summary$mean,
+      lower      = x$interval[["lower"]],
+      upper      = x$interval[["upper"]],
+      Components     = sprintf("\\(%s = \\{%s\\}\\)  with \\(p_{%s} = (%s) \\)",
+                               param_sym[[x$model]],
+                               toString(round(x$prior[[1]], 3)),
+                               param_sym[[x$model]],
+                               toString(round(x$prior[[2]], 3))
+                               )
+      #Prior = sprintf("(%s)", toString(round(x$prior[[2]], 3)))
+    )))
+  })
+
+  output$all_models_table <- renderUI({
+    req(saved_models())
+
+    saved_tab <- saved_models()
+
+    saved_tab$`Credible Interval` <- sprintf("(%.3f, %.3f)", saved_tab$lower, saved_tab$upper)
+    saved_tab <- saved_tab[c("Model", "Mean", "Credible Interval", "Components")]
+
+    withMathJax(
+      output_tab(saved_tab)
+    )
+  })
+
+  output$compare_plot <- renderPlot({
+    req(saved_models())
+    plot_data <- saved_models()[c("Model", "Mean", "lower", "upper")]
+
+    plot_data$Model <- factor(plot_data$Model, levels = rev(plot_data$Model))  # first saved on top
+
+    ggplot(plot_data, aes(y = Model, x = Mean, xmin = lower, xmax = upper)) +
+      geom_pointrange() +
+      labs(x = "Estimate (mean and credible interval)", y = NULL)
+  })
 
 
 }
