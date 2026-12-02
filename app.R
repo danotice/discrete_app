@@ -12,9 +12,8 @@ sapply(list.files("./discrete", full.names=TRUE), source)
 
 ## TODO:
 ## Extra features:
-## - if the data is changed give warning (grey out data input boxes after saving results)
-##   and add a reset button
-##
+## - in compare models uiOutput, include 2 check boxes that allow to fit full pooling
+##   and no pooling models
 ## Necessary changes
 ## - validate components and p
 ## - include instructions
@@ -23,6 +22,7 @@ sapply(list.files("./discrete", full.names=TRUE), source)
 # Helper functions -------
 
 param_sym <- c(dpp = "\\alpha_0", dcp = "\\tau", dhm = "\\gamma")
+measure_sym <- c(sensitivity = "\\lambda", specificity = "\\theta")
 
 param_info <- function(label, tooltip_text) {
   tagList(
@@ -59,10 +59,10 @@ data_input_card <- function(tab, header = "Input Data", details = NA) {
   card(
     card_header(param_info(header, details)),
     pair("sensitivity", "n11", "nT1",
-         "True positives (\\(n_{11}\\))", "Total with disease (\\(n_{T1}\\))",
+         "True positives \\((n_{11})\\)", "Total with disease \\((n_{T1})\\)",
          "Test positive, with disease"),
     pair("specificity", "n22", "nT2",
-         "True negatives (\\(n_{22}\\))", "Total without disease (\\(n_{T2}\\))",
+         "True negatives \\((n_{22})\\)", "Total without disease \\((n_{T2})\\)",
          "Test negative, without disease"),
     fill = FALSE
   )
@@ -85,7 +85,8 @@ validate_data <- function(d, measure, label) {
 comps_inputs <- function(id, param) {
   col_names = c(sprintf("\\(%s\\)", param),
                 sprintf("\\(p_{%s}\\)", param))
-  tagList(
+  layout_columns(
+    col_widths = c(4,8),
     numericInput(paste0("K_", id), "Number of Components (K):", value = 2, min = 1, max = 10),
     matrixInput(paste0(id, "_comps"),
                 label = "Borrowing Components",
@@ -165,6 +166,10 @@ convert_scientific_input = function(input) {
 # UI ---------------
 ui <- page_fluid(
 
+  useShinyjs(),
+  title = "Credible Interval Calculator",
+  h2("Credible Interval Calculator", class = "my-3"),
+
   tags$head(
     tags$style(HTML("
     .MathJax {
@@ -182,18 +187,18 @@ ui <- page_fluid(
     "))
   ),
 
-  useShinyjs(),
-
-  title = "Credible Interval Calculator",
 
   accordion(
-    accordion_panel("Instructions", open = FALSE)
+    accordion_panel("Instructions",
+                    includeMarkdown("instructions.md")),
+    open = FALSE
   ),
 
   # data ------
   card(
-    #card_header("Accuracy Measure"),
-    radioButtons("measure", "Accuracy Measure", choices = c("sensitivity", "specificity"), selected = character(),
+    card_header("Accuracy Measure"),
+    radioButtons("measure", label = NULL, choices = c("sensitivity", "specificity"),
+                 selected = NULL,
                  inline = TRUE)
   ),
 
@@ -228,21 +233,26 @@ ui <- page_fluid(
     ),
 
 
+    div(
+      h6("Initial Priors:"),
 
-    layout_columns(
-      col_widths = c(6,6),
-      numericInput("param_a", "a:", value = 1, min = 1),
-      numericInput("param_b", "b:", value = 1, min = 1)
-    ),
-
-    conditionalPanel(
-      "input.method == 'dhm'",
       layout_columns(
-        col_widths = c(6,6),
-        numericInput("mu_a_dhm", "mu a:", value = 1, min = 1),
-        numericInput("mu_b_dhm", "mu b:", value = 1, min = 1)
-      )
-    ),
+        col_widths = c(4,4,1),
+        numericInput("param_a", uiOutput("a_label", inline = TRUE), value = 1, min = 1),
+        numericInput("param_b", uiOutput("b_label", inline = TRUE), value = 1, min = 1),
+        uiOutput("prior_info")
+      ),
+
+      conditionalPanel(
+        "input.method == 'dhm'",
+        layout_columns(
+          col_widths = c(4,4,1),
+          numericInput("mu_a_dhm", withMathJax("\\(a_\\mu\\)"), value = 1, min = 1),
+          numericInput("mu_b_dhm", withMathJax("\\(b_\\mu\\)"), value = 1, min = 1),
+          uiOutput("mu_info")
+        )
+      ),
+    )
   ),
 
   card(
@@ -253,40 +263,87 @@ ui <- page_fluid(
       numericInput("seed", "Random Seed:", value = NA)
     ),
 
-    layout_columns(
-      col_widths = c(6,6),
-      numericInput("ci_level", "CI Level:", value = 0.95, min = 0, max=1),
-      selectInput("ci_type", "CI Type:",
-                list("HPD"="hpd","Central"="central"),selected = "hpd")
-    ),
+    # layout_columns(
+    #   col_widths = c(6,6),
+    #   numericInput("ci_level", "CI Level:", value = 0.95, min = 0, max=1),
+    #   selectInput("ci_type", "CI Type:",
+    #             list("HPD"="hpd","Central"="central"),selected = "hpd")
+    # ),
 
-    input_task_button("calculate_ci", "Estimate Model",
+    input_task_button("estimate_model", "Estimate Model",
                       class = "btn-primary"),
-    uiOutput("ci_error")
+    uiOutput("model_error")
   ),
 
 
 
   ## outputs -----
   card(
-    card_header("Results"),
+    card_header(
+      span("Results", uiOutput("results_title", inline = TRUE)),
+      actionButton("save_model", "Save model", class = "btn-sm", disabled = TRUE),
+      class = "d-flex justify-content-between align-items-center"
+    ),
+
     uiOutput("results"),
-    actionButton("save_model", "Save model", disabled = TRUE)
+
+    conditionalPanel(
+      "output.ci_options",
+      div(
+        class = "d-flex flex-wrap gap-3 align-items-end",
+        numericInput("ci_level", "CI Level:", value = 0.95, min = 0, max = 1, step = 0.01, width = "120px"),
+        selectInput("ci_type", "CI Type:", list("HPD" = "hpd", "Central" = "central"),
+                    selected = "hpd", width = "140px"),
+        actionButton("update_ci", "Update interval", class = "mb-3 btn-sm"),
+        uiOutput("update_error")
+      )
+    )
   ),
 
   card(
-    card_header("Compare Models"),
-    uiOutput("all_models_table"),
-    plotOutput("compare_plot")
+    card_header(
+      "Compare Models",
+      actionButton("reset_session", "Reset",
+                   class = "btn-outline-danger btn-sm",
+                   icon = icon("rotate-left"),
+                   disabled = TRUE),
+      class = "d-flex justify-content-between align-items-center"
+      ),
 
-
+    uiOutput("compare_models"),
+    fill = FALSE
   )
 )
 
 ## server -------
 server <- function(input, output, session) {
 
-  saved_models <- reactiveVal(NULL)
+  # Parameter labels
+  output$prior_info <- renderUI({
+    req(input$measure)
+    tooltip(
+      bsicons::bs_icon("info-circle", size = "0.8em"),
+      sprintf("Hyperparameters of the initial Beta prior on %s parameter \\(%s\\)",
+              input$measure, measure_sym[[input$measure]]),
+      placement = "right"
+    )
+  })
+  output$a_label <- renderUI({
+    req(input$measure)
+    withMathJax(sprintf("\\(a_{%s}\\)", measure_sym[[input$measure]]))
+  })
+  output$b_label <- renderUI({
+    req(input$measure)
+    withMathJax(sprintf("\\(b_{%s}\\)", measure_sym[[input$measure]]))
+  })
+  output$mu_info <- renderUI({
+    tooltip(
+      bsicons::bs_icon("info-circle", size = "0.8em"),
+      "Hyperparameters of the initial Beta prior on \\(\\mu\\)",
+      placement = "right"
+    )
+  })
+
 
   # Update matrix dimensions when K changes
   observeEvent(input$K_dpp, {
@@ -299,41 +356,61 @@ server <- function(input, output, session) {
     update_matrix_dimensions(session, "dhm_comps", input$K_dhm, input$dhm_comps)
   })
 
+  # saving models and locking inputs
+  saved_models <- reactiveVal(NULL)
+  save_ok <- reactiveVal(FALSE)
+  update_error <- reactiveVal(NULL)
+  current_label <- reactiveVal(NULL)
+  output$ci_options = reactive(is.list(ci_result()))
+  outputOptions(output, "ci_options", suspendWhenHidden = FALSE)
 
-  ci_result <- eventReactive(input$calculate_ci, {
+  lock_ids <- c("measure", c(outer(c("n11", "nT1", "n22", "nT2"), c("_d0", "_d1"), paste0)))
+
+  observeEvent(input$estimate_model, save_ok(TRUE))
+
+  # data cards are locked while any model is saved
+  observe(for (id in lock_ids) shinyjs::toggleState(id, is.null(saved_models())))
+
+  # estimate model and calc CI
+  ci_result <- reactiveVal(NULL)
+  observeEvent(input$estimate_model, {
 
     req(input$measure, input$method)
+    update_error(NULL)
+    current_label(NULL)
 
-    # Parse inputs
-    d0 <- list(
-      n11 = as.integer(input$n11_d0),nT1 = as.integer(input$nT1_d0),
-      n22 = as.integer(input$n22_d0),nT2 = as.integer(input$nT2_d0)
-    )
-    validate_data(d0, input$measure, "Historic data")
+    ci_result(tryCatch({
+      # Parse inputs
+      d0 <- list(
+        n11 = as.integer(input$n11_d0),nT1 = as.integer(input$nT1_d0),
+        n22 = as.integer(input$n22_d0),nT2 = as.integer(input$nT2_d0)
+      )
+      validate_data(d0, input$measure, "Historic data")
 
-    d1 <- list(
-      n11 = as.integer(input$n11_d1),nT1 = as.integer(input$nT1_d1),
-      n22 = as.integer(input$n22_d1),nT2 = as.integer(input$nT2_d1)
-    )
-    validate_data(d1, input$measure, "Current data")
+      d1 <- list(
+        n11 = as.integer(input$n11_d1),nT1 = as.integer(input$nT1_d1),
+        n22 = as.integer(input$n22_d1),nT2 = as.integer(input$nT2_d1)
+      )
+      validate_data(d1, input$measure, "Current data")
 
-    # TODO: validate components and p
-    comps_grid <- convert_scientific_input(input[[paste0(input$method, "_comps")]][,1])
-    p_grid = convert_scientific_input(input[[paste0(input$method, "_comps")]][,2])
-    prior <- create_beta_prior(input$param_a, input$param_b)
+      # TODO: validate components and p
+      comps_grid <- convert_scientific_input(input[[paste0(input$method, "_comps")]][,1])
+      p_grid = convert_scientific_input(input[[paste0(input$method, "_comps")]][,2])
+      prior <- create_beta_prior(input$param_a, input$param_b)
 
+      ci_type = "hpd"
+      ci_level = 0.95
 
-    # Set seed
-    if (!is.na(input$seed)) set.seed(input$seed)
+      # Set seed
+      if (!is.na(input$seed)) set.seed(input$seed)
 
-    tryCatch({
       if (input$method == "dpp") {
         dpp_ci(d0, d1,
                measure = input$measure,
                alpha0_grid = comps_grid, p_alpha0 = p_grid,
                param_prior = prior,
                sample_size = input$sample_size,
-               ci_level = input$ci_level, ci_type = input$ci_type)
+               ci_level = ci_level, ci_type = ci_type, keep_samples = TRUE)
 
       } else if (input$method == "dcp") {
         dcp_ci(d0, d1,
@@ -342,7 +419,7 @@ server <- function(input, output, session) {
                grid_size = input$grid_size_dcp,
                param_prior = prior,
                sample_size = input$sample_size,
-               ci_level = input$ci_level, ci_type = input$ci_type)
+               ci_level = ci_level, ci_type = ci_type, keep_samples = TRUE)
 
       } else if (input$method == "dhm") {
         dhm_ci(d0, d1,
@@ -352,21 +429,26 @@ server <- function(input, output, session) {
                mu_prior = create_beta_prior(input$mu_a_dhm, input$mu_b_dhm),
                sample_size = input$sample_size,
                grid_size = input$grid_size_dhm,
-               ci_level = input$ci_level, ci_type = input$ci_type)
+               ci_level = ci_level, ci_type = ci_type, keep_samples = TRUE)
       }
     }, error = function(e) {
       return(paste("Unable to estimate parameters:", e$message))
-    })
+    }))
   })
 
-  output$ci_error <- renderUI({
+  output$results_title <- renderUI({
+    req(is.list(ci_result()))
+    sprintf(": %s Model", toupper(ci_result()$model))
+  })
+
+  output$model_error <- renderUI({
     req(is.character(ci_result()))
     div(class = "text-danger mt-2", ci_result())
   })
 
   output$results <- renderUI({
 
-    req(!is.character(ci_result()))
+    req(is.list(ci_result()))
     res <- ci_result()
 
     measure_label <- switch(res$measure,
@@ -377,30 +459,50 @@ server <- function(input, output, session) {
       layout_column_wrap(
         width = 1/2,
         div(
-          h5("Model - ", toupper(res$model)),
-          h6(measure_label, " - posterior summary"),
+          #h5("Model - ", toupper(res$model)),
+          h6(measure_label, " - Posterior Summary"),
           output_tab(setNames(data.frame(res$summary), c("Mean", "Median", "Std Dev"))),
           h6(sprintf("%g%% %s credible interval [%.3f, %.3f]",
                      100 * res$ci_level, ifelse(res$ci_type == "hpd", "HPD", "central"),
                      res$interval[["lower"]], res$interval[["upper"]]))
         ),
         div(
-          h6("Posterior component probabilities"),
+          h6("Borrowing Components Probabilities"),
           output_tab(model_comps_probs(res), "first-col-highlight")
         )
       )
     )
   })
 
-  # output$ci_plot <- renderPlot({
-  #   req(!is.character(ci_result()))
-  #   plot(ci_result())
-  #   })
+  ## updating CI calc
+  observeEvent(input$update_ci, {
+    res <- ci_result()
+    update_error(NULL)
+
+    tryCatch({
+      res$interval <- credible_interval_samples(res$samples, input$ci_level, input$ci_type)
+      res$ci_level <- input$ci_level
+      res$ci_type  <- input$ci_type
+
+      ci_result(res)
+      save_ok(TRUE)
+
+    }, error = function(e) update_error(paste("Unable to update interval:", e$message)))
+  })
+
+  output$update_error <- renderUI({
+    req(update_error())
+    div(class = "text-danger mb-2", update_error())
+  })
+
 
   ## save models
 
   # button enabled only while ci_result() is a valid model
-  observe(updateActionButton(session, "save_model", disabled = !is.list(ci_result())))
+  observe({
+    ok <- save_ok() && is.list(ci_result())
+    updateActionButton(session, "save_model", disabled = !ok)
+    })
 
   # saving model
   observeEvent(input$save_model, {
@@ -409,25 +511,33 @@ server <- function(input, output, session) {
     x <- ci_result()
 
     # model type counted eg DPP (1)
-    label <- sprintf(
-      "%s (%d)",
-      toupper(x$model),
-      1 + sum(startsWith(as.character(prev_save$Model), toupper(x$model)))
+    # only number the model on its first save
+    if (is.null(current_label())) {
+      label <- sprintf(
+        "%s (%d)",
+        toupper(x$model),
+        1 + sum(startsWith(as.character(prev_save$Model), toupper(x$model)))
       )
+      current_label(label)
+    }
+
+    ci_label <- ifelse(x$ci_type=="hpd", "HPD", "Central")
 
     saved_models(rbind(prev_save, data.frame(
-      Model      = label,
+      Model      = current_label(),
       Mean       = x$summary$mean,
       lower      = x$interval[["lower"]],
       upper      = x$interval[["upper"]],
-      Components     = sprintf("\\(%s = \\{%s\\}\\)  with \\(p_{%s} = (%s) \\)",
+      ci_type    = sprintf("%g%% %s", x$ci_level*100, ci_label),
+      Components     = sprintf("\\(%s = \\{%s\\}  \\text{ with } p_{%s} = (%s) \\)",
                                param_sym[[x$model]],
                                toString(round(x$prior[[1]], 3)),
                                param_sym[[x$model]],
                                toString(round(x$prior[[2]], 3))
-                               )
-      #Prior = sprintf("(%s)", toString(round(x$prior[[2]], 3)))
+      )
     )))
+
+    save_ok(FALSE)
   })
 
   output$all_models_table <- renderUI({
@@ -435,26 +545,41 @@ server <- function(input, output, session) {
 
     saved_tab <- saved_models()
 
-    saved_tab$`Credible Interval` <- sprintf("(%.3f, %.3f)", saved_tab$lower, saved_tab$upper)
-    saved_tab <- saved_tab[c("Model", "Mean", "Credible Interval", "Components")]
+    saved_tab$`Credible Interval` <- sprintf("(%.3f, %.3f) %s",
+                                             saved_tab$lower, saved_tab$upper,
+                                             saved_tab$ci_type)
+    saved_tab <- saved_tab[c("Model", "Components", "Mean", "Credible Interval")]
 
-    withMathJax(
-      output_tab(saved_tab)
-    )
+    withMathJax(output_tab(saved_tab))
   })
 
   output$compare_plot <- renderPlot({
     req(saved_models())
-    plot_data <- saved_models()[c("Model", "Mean", "lower", "upper")]
+    plot_data <- saved_models()[c("Model", "Mean", "lower", "upper","ci_type")]
 
-    plot_data$Model <- factor(plot_data$Model, levels = rev(plot_data$Model))  # first saved on top
+    # first saved on top
+    plot_data$Model <- factor(plot_data$Model,
+                              levels = rev(unique(plot_data$Model)))
 
-    ggplot(plot_data, aes(y = Model, x = Mean, xmin = lower, xmax = upper)) +
-      geom_pointrange() +
-      labs(x = "Estimate (mean and credible interval)", y = NULL)
+    ggplot(plot_data, aes(y = Model, x = Mean, xmin = lower, xmax = upper, colour = ci_type)) +
+      geom_pointrange(position = position_dodge(width = 0.5)) +
+      labs(x = "Estimate (mean and credible interval)", y = NULL, , colour = "Interval")
   })
 
+  output$compare_models <- renderUI({
+    if (is.null(saved_models()))
+      return(p("No models saved yet.", class = "text-muted mb-0"))
 
+    div(
+      uiOutput("all_models_table"),
+      plotOutput("compare_plot")
+    )
+
+  })
+
+  observeEvent(input$reset_session, {
+    session$reload()
+  })
 }
 
 
