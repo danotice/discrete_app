@@ -1,5 +1,6 @@
 library(shiny)
 library(bslib)
+library(markdown)
 library(ggplot2)
 library(shinyMatrix)
 library(shinyjs)
