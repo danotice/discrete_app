@@ -172,7 +172,7 @@ convert_scientific_input = function(input) {
 ui <- page_fluid(
 
   useShinyjs(),
-  title = "Discrete Models for Borrowing in Diagnostic Accuracy Studies",
+  title = "Discrete Models for Borrowing in DAS",
   h2("Discrete Models for Borrowing Information in Diagnostic Accuracy Studies", class = "my-3"),
 
   tags$head(
