@@ -10,13 +10,15 @@ library(extraDistr)
 library(HDInterval)
 sapply(list.files("./discrete", full.names=TRUE), source)
 
+# rsconnect::writeManifest()
+
 ## TODO:
 ## Extra features:
 ## - in compare models uiOutput, include 2 check boxes that allow to fit full pooling
 ##   and no pooling models
+## - change layout of Compare Models table
 ## Necessary changes
 ## - validate components and p
-## - include instructions
 
 
 # Helper functions -------
@@ -87,9 +89,12 @@ comps_inputs <- function(id, param) {
                 sprintf("\\(p_{%s}\\)", param))
   layout_columns(
     col_widths = c(4,8),
-    numericInput(paste0("K_", id), "Number of Components (K):", value = 2, min = 1, max = 10),
+    numericInput(paste0("K_", id),
+                 "Number of Components (K):",
+                 value = 2, min = 1, max = 10),
     matrixInput(paste0(id, "_comps"),
-                label = "Borrowing Components",
+                label = param_info("Borrowing Components",
+                                   "Posterior probability of each borrowing level. Compare with the prior to see how far the data favour borrowing."),
                 value = matrix(c(0, 1, 0.5, 0.5), nrow = 2, ncol = 2,
                                dimnames = list(NULL, col_names)),
                 rows = list(names = FALSE),
@@ -167,8 +172,8 @@ convert_scientific_input = function(input) {
 ui <- page_fluid(
 
   useShinyjs(),
-  title = "Credible Interval Calculator",
-  h2("Credible Interval Calculator", class = "my-3"),
+  title = "Discrete Models for Borrowing in Diagnostic Accuracy Studies",
+  h2("Discrete Models for Borrowing Information in Diagnostic Accuracy Studies", class = "my-3"),
 
   tags$head(
     tags$style(HTML("
@@ -189,8 +194,19 @@ ui <- page_fluid(
 
 
   accordion(
-    accordion_panel("Instructions",
-                    includeMarkdown("instructions.md")),
+    accordion_panel(
+      "Instructions",
+      includeMarkdown("instructions/1.md"),
+      accordion(open = FALSE,
+                accordion_panel("DPP Marginal Prior for \\(\\lambda\\)", includeMarkdown("instructions/1b.md"))),
+      includeMarkdown("instructions/2.md"),
+      accordion(open = FALSE,
+                accordion_panel("DCP Marginal Prior for \\(\\lambda\\)", includeMarkdown("instructions/2b.md"))),
+      includeMarkdown("instructions/3.md"),
+      accordion(open = FALSE,
+                accordion_panel("DHM Marginal Prior for \\(\\lambda\\)", includeMarkdown("instructions/3b.md"))),
+      includeMarkdown("instructions/4.md")
+    ),
     open = FALSE
   ),
 
@@ -204,14 +220,16 @@ ui <- page_fluid(
 
   layout_columns(
     col_widths = c(6,6),
-    data_input_card("_d0", "Historic Data"),
-    data_input_card("_d1", "Current Data")
+    data_input_card("_d0", "Historic Data", "Count data from previous study, from which information may be borrowed"),
+    data_input_card("_d1", "Current Data", "Count data from the current study being analysed")
   ),
 
   # param inputs -------
   card(
     card_header("Model Parameters"),
-    radioButtons("method", "Method",
+    radioButtons("method",
+                 param_info("Method",
+                            "DPP down-weights historic data by a power; DCP links the two parameters through a similarity prior; DHM pools partially across studies."),
                  choices = c("DPP" = "dpp", "DCP" = "dcp", "DHM" = "dhm"),
                  selected = NULL, inline = TRUE),
 
@@ -223,13 +241,17 @@ ui <- page_fluid(
     conditionalPanel(
       "input.method == 'dcp'",
       comps_inputs("dcp", param_sym["dcp"]),
-      numericInput("grid_size_dcp", "Grid Size:", value = 5000, min = 100)
+      numericInput("grid_size_dcp",
+                   param_info("Grid Size:", "Number of grid points used to approximate the posterior"),
+                   value = 5000, min = 100)
     ),
 
     conditionalPanel(
       "input.method == 'dhm'",
       comps_inputs("dhm", param_sym["dhm"]),
-      numericInput("grid_size_dhm", "Grid Size:", value = 5000, min = 100)
+      numericInput("grid_size_dhm",
+                   param_info("Grid Size:", "Number of grid points used to approximate the posterior"),
+                   value = 5000, min = 100)
     ),
 
 
@@ -259,16 +281,13 @@ ui <- page_fluid(
     card_header("Computational Parameters"),
     layout_columns(
       col_widths = c(6,6),
-      numericInput("sample_size", "Sample Size:", value = 4e6, min = 100),
-      numericInput("seed", "Random Seed:", value = NA)
+      numericInput("sample_size",
+                   param_info("Sample Size:", "Number of posterior samples. More samples give a more stable estimates, but is slower."),
+                   value = 4e6, min = 100),
+      numericInput("seed",
+                   param_info("Random Seed:", "Optional. Set it to reproduce results exactly."),
+                   value = NA)
     ),
-
-    # layout_columns(
-    #   col_widths = c(6,6),
-    #   numericInput("ci_level", "CI Level:", value = 0.95, min = 0, max=1),
-    #   selectInput("ci_type", "CI Type:",
-    #             list("HPD"="hpd","Central"="central"),selected = "hpd")
-    # ),
 
     input_task_button("estimate_model", "Estimate Model",
                       class = "btn-primary"),
@@ -281,7 +300,9 @@ ui <- page_fluid(
   card(
     card_header(
       span("Results", uiOutput("results_title", inline = TRUE)),
-      actionButton("save_model", "Save model", class = "btn-sm", disabled = TRUE),
+      tooltip(
+        actionButton("save_model", "Save model", class = "btn-sm", disabled = TRUE),
+        "Adds the displayed result to Compare Models."),
       class = "d-flex justify-content-between align-items-center"
     ),
 
@@ -291,10 +312,16 @@ ui <- page_fluid(
       "output.ci_options",
       div(
         class = "d-flex flex-wrap gap-3 align-items-end",
-        numericInput("ci_level", "CI Level:", value = 0.95, min = 0, max = 1, step = 0.01, width = "120px"),
-        selectInput("ci_type", "CI Type:", list("HPD" = "hpd", "Central" = "central"),
+        numericInput("ci_level",
+                     param_info("CI Level:", "Probability content of the interval, between 0 and 1 (0.95 = 95%)."),
+                     value = 0.95, min = 0, max = 1, step = 0.01, width = "120px"),
+        selectInput("ci_type",
+                    param_info("CI Type:", "HPD: shortest interval with the stated probability. Central: equal tail probability on each side."),
+                    list("HPD" = "hpd", "Central" = "central"),
                     selected = "hpd", width = "140px"),
-        actionButton("update_ci", "Update interval", class = "mb-3 btn-sm"),
+        tooltip(
+          actionButton("update_ci", "Update interval", class = "mb-3 btn-sm"),
+          "Recomputes from the stored samples. Does not re-estimate the model."),
         uiOutput("update_error")
       )
     )
